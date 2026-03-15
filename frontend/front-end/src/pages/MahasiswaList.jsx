@@ -1,16 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import API from "../api/api";
 import Navbar from "../components/Navbar";
 import Modal from "../components/Modal";
 import { 
-  Plus, 
-  Edit, 
-  Trash2, 
-  ToggleLeft, 
-  ToggleRight,
-  Users,
-  Award,
-  Search
+  Plus, Edit, Trash2, ToggleLeft, ToggleRight, Users, Award, Search 
 } from "lucide-react";
 
 function MahasiswaList() {
@@ -33,64 +26,57 @@ function MahasiswaList() {
     isactive: true
   });
 
-  const getData = async () => {
+  // Dibungkus useCallback agar bisa dipanggil di useEffect dengan aman
+  const getData = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
-      
-      // Coba tanpa /api di path
       const res = await API.get("/mahasiswa");
-      // Atau coba ini:
-      // const res = await API.get("/students");
-      // const res = await API.get("/users");
       
-      console.log("Response data:", res.data); // Cek struktur data
-      
-      // Pastikan res.data adalah array
       if (Array.isArray(res.data)) {
         setData(res.data);
-      } else if (res.data.data && Array.isArray(res.data.data)) {
-        // Jika response berbentuk { data: [...] }
+      } else if (res.data?.data && Array.isArray(res.data.data)) {
         setData(res.data.data);
       } else {
-        console.error("Unexpected data structure:", res.data);
-        setError("Format data tidak sesuai");
+        setError("Format data tidak sesuai dari server");
       }
-    } catch (error) {
-      console.error("Error fetching data:", error);
-      setError(error.response?.data?.message || "Gagal mengambil data");
+    } catch (err) {
+      console.error("Error fetching:", err);
+      setError("Gagal mengambil data. Pastikan Backend aktif.");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     getData();
-  }, []);
+  }, [getData]);
 
   const handleChange = (e) => {
-    const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-    setForm({
-      ...form,
-      [e.target.name]: value
-    });
+    const { name, value, type, checked } = e.target;
+    setForm(prev => ({
+      ...prev,
+      [name]: type === 'checkbox' ? checked : value
+    }));
   };
 
+  // --- Action Handlers ---
+
   const openAddModal = () => {
-    setForm({
-      name: "",
-      nim: "",
-      jurusan: "",
-      ipk: "",
-      isactive: true
-    });
     setSelectedMahasiswa(null);
+    setForm({ name: "", nim: "", jurusan: "", ipk: "", isactive: true });
     setModalOpen(true);
   };
 
   const openEditModal = (mhs) => {
-    setForm(mhs);
     setSelectedMahasiswa(mhs);
+    setForm({
+      name: mhs.name || "",
+      nim: mhs.nim || "",
+      jurusan: mhs.jurusan || "",
+      ipk: mhs.ipk || "",
+      isactive: mhs.isactive ?? true
+    });
     setModalOpen(true);
   };
 
@@ -99,346 +85,204 @@ function MahasiswaList() {
     setDeleteModalOpen(true);
   };
 
-  const submit = async () => {
+  const handleSubmit = async (e) => {
+    if(e) e.preventDefault(); // Mencegah reload jika menggunakan tag <form>
+    
+    if (!form.name || !form.nim || !form.jurusan) {
+      return alert("Nama, NIM, dan Jurusan wajib diisi!");
+    }
+
     try {
       if (selectedMahasiswa) {
-        await API.put(`/mahasiswa/${selectedMahasiswa.id}`, form);
-        // Atau coba:
-        // await API.put(`/students/${selectedMahasiswa.id}`, form);
+        // Update (Pastikan ID sesuai dengan field di DB Anda, misal: _id atau id)
+        const id = selectedMahasiswa.id || selectedMahasiswa._id;
+        await API.put(`/mahasiswa/${id}`, form);
+        alert("Data berhasil diupdate");
       } else {
+        // Create
         await API.post("/mahasiswa", form);
-        // Atau coba:
-        // await API.post("/students", form);
+        alert("Mahasiswa berhasil ditambahkan");
       }
       setModalOpen(false);
       getData();
-    } catch (error) {
-      console.error("Error saving data:", error);
-      alert("Gagal menyimpan data: " + (error.response?.data?.message || error.message));
+    } catch (err) {
+      alert("Gagal menyimpan: " + (err.response?.data?.message || err.message));
     }
   };
 
   const handleDelete = async () => {
+    const id = selectedMahasiswa?.id || selectedMahasiswa?._id;
+    if (!id) return;
+
     try {
-      await API.delete(`/mahasiswa/${selectedMahasiswa.id}`);
-      // Atau coba:
-      // await API.delete(`/students/${selectedMahasiswa.id}`);
+      await API.delete(`/mahasiswa/${id}`);
       setDeleteModalOpen(false);
       getData();
-    } catch (error) {
-      console.error("Error deleting data:", error);
+    } catch (err) {
       alert("Gagal menghapus data");
     }
   };
 
   const toggleStatus = async (mhs) => {
+    const id = mhs.id || mhs._id;
     try {
-      await API.put(`/mahasiswa/${mhs.id}`, {
-        ...mhs,
-        isactive: !mhs.isactive
-      });
+      await API.put(`/mahasiswa/${id}`, { ...mhs, isactive: !mhs.isactive });
       getData();
-    } catch (error) {
-      console.error("Error toggling status:", error);
+    } catch (err) {
+      alert("Gagal mengubah status");
     }
   };
 
-  // Filter data based on search
+  // Filter Logic
   const filteredData = data.filter(mhs => 
     mhs.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    mhs.nim?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    mhs.jurusan?.toLowerCase().includes(searchTerm.toLowerCase())
+    mhs.nim?.toString().includes(searchTerm)
   );
 
-  // Calculate statistics
+  // Stats Logic
   const totalMahasiswa = data.length;
   const aktifMahasiswa = data.filter(m => m.isactive).length;
   const rataIpk = data.length > 0 
     ? (data.reduce((sum, m) => sum + parseFloat(m.ipk || 0), 0) / data.length).toFixed(2)
     : 0;
 
-  // Tampilkan error jika ada
-  if (error) {
-    return (
-      <div className="min-h-screen bg-gray-950 text-gray-100">
-        <Navbar />
-        <div className="container mx-auto px-6 py-8">
-          <div className="bg-red-900/50 border border-red-800 text-red-200 px-6 py-4 rounded-lg">
-            <h3 className="font-bold text-lg mb-2">Error:</h3>
-            <p>{error}</p>
-            <p className="text-sm mt-2">Pastikan backend sudah running di port yang benar</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="min-h-screen bg-gray-950 text-gray-100">
       <Navbar />
       
       <div className="container mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-white mb-2">Manajemen Mahasiswa</h1>
-          <p className="text-gray-400">Kelola data mahasiswa dengan mudah</p>
-        </div>
-
-        {/* Statistics Cards */}
+        {/* Statistics Section */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-          <div className="bg-gradient-to-br from-blue-600 to-blue-800 rounded-2xl p-6">
+          <div className="bg-gradient-to-br from-blue-600 to-blue-800 rounded-2xl p-6 shadow-lg">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-blue-100 text-sm">Total Mahasiswa</p>
-                <p className="text-3xl font-bold text-white">{totalMahasiswa}</p>
+                <p className="text-blue-100 text-sm opacity-80">Total Mahasiswa</p>
+                <p className="text-3xl font-bold">{totalMahasiswa}</p>
               </div>
-              <Users size={40} className="text-blue-200 opacity-75" />
+              <Users size={40} className="opacity-40" />
             </div>
           </div>
-          
-          <div className="bg-gradient-to-br from-green-600 to-green-800 rounded-2xl p-6">
+          <div className="bg-gradient-to-br from-green-600 to-green-800 rounded-2xl p-6 shadow-lg">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-green-100 text-sm">Mahasiswa Aktif</p>
-                <p className="text-3xl font-bold text-white">{aktifMahasiswa}</p>
+                <p className="text-green-100 text-sm opacity-80">Aktif</p>
+                <p className="text-3xl font-bold">{aktifMahasiswa}</p>
               </div>
-              <ToggleRight size={40} className="text-green-200 opacity-75" />
+              <ToggleRight size={40} className="opacity-40" />
             </div>
           </div>
-          
-          <div className="bg-gradient-to-br from-purple-600 to-purple-800 rounded-2xl p-6">
+          <div className="bg-gradient-to-br from-purple-600 to-purple-800 rounded-2xl p-6 shadow-lg">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-purple-100 text-sm">Rata-rata IPK</p>
-                <p className="text-3xl font-bold text-white">{rataIpk}</p>
+                <p className="text-purple-100 text-sm opacity-80">Rata-rata IPK</p>
+                <p className="text-3xl font-bold">{rataIpk}</p>
               </div>
-              <Award size={40} className="text-purple-200 opacity-75" />
+              <Award size={40} className="opacity-40" />
             </div>
           </div>
         </div>
 
-        {/* Search and Add Button */}
-        <div className="flex flex-col md:flex-row justify-between items-center gap-4 mb-6">
-          <div className="relative w-full md:w-96">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-500" size={20} />
+        {/* Search & Add */}
+        <div className="flex flex-col md:flex-row justify-between gap-4 mb-6">
+          <div className="relative flex-1 max-w-md">
+            <Search className="absolute left-3 top-3 text-gray-500" size={20} />
             <input
-              type="text"
-              placeholder="Cari mahasiswa..."
-              value={searchTerm}
+              className="w-full bg-gray-900 border border-gray-800 rounded-lg pl-10 pr-4 py-2.5 focus:border-blue-500 outline-none"
+              placeholder="Cari Nama atau NIM..."
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-gray-900 border border-gray-800 rounded-lg pl-10 pr-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 transition-colors"
             />
           </div>
           <button
             onClick={openAddModal}
-            className="w-full md:w-auto bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg transition-colors duration-200 flex items-center justify-center space-x-2"
+            className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 px-6 py-2.5 rounded-lg font-semibold transition-all"
           >
-            <Plus size={20} />
-            <span>Tambah Mahasiswa</span>
+            <Plus size={20} /> Tambah Mahasiswa
           </button>
         </div>
 
-        {/* Table */}
-        <div className="bg-gray-900 rounded-2xl border border-gray-800 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-800">
-                <tr>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-300">Nama</th>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-300">NIM</th>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-300">Jurusan</th>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-300">IPK</th>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-300">Status</th>
-                  <th className="px-6 py-4 text-left text-sm font-semibold text-gray-300">Aksi</th>
+        {/* Table Container */}
+        <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
+          <table className="w-full text-left">
+            <thead className="bg-gray-800/50">
+              <tr>
+                <th className="p-4 text-gray-400 font-medium">Mahasiswa</th>
+                <th className="p-4 text-gray-400 font-medium">Jurusan</th>
+                <th className="p-4 text-gray-400 font-medium">IPK</th>
+                <th className="p-4 text-gray-400 font-medium">Status</th>
+                <th className="p-4 text-gray-400 font-medium">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800">
+              {loading ? (
+                 <tr><td colSpan="5" className="p-10 text-center">Loading data...</td></tr>
+              ) : filteredData.map((mhs) => (
+                <tr key={mhs.id || mhs._id} className="hover:bg-gray-800/30 transition-colors">
+                  <td className="p-4">
+                    <div className="font-semibold text-white">{mhs.name}</div>
+                    <div className="text-sm text-gray-500">{mhs.nim}</div>
+                  </td>
+                  <td className="p-4 text-gray-300">{mhs.jurusan}</td>
+                  <td className="p-4">
+                    <span className="bg-gray-800 px-2 py-1 rounded text-blue-400 font-mono">
+                      {mhs.ipk}
+                    </span>
+                  </td>
+                  <td className="p-4">
+                    <span className={`text-xs px-2 py-1 rounded-full border ${mhs.isactive ? 'bg-green-500/10 text-green-500 border-green-500/20' : 'bg-red-500/10 text-red-500 border-red-500/20'}`}>
+                      {mhs.isactive ? "Aktif" : "Nonaktif"}
+                    </span>
+                  </td>
+                  <td className="p-4">
+                    <div className="flex gap-2">
+                      <button onClick={() => openEditModal(mhs)} className="p-2 hover:bg-blue-500/20 text-blue-400 rounded-lg transition-colors"><Edit size={18}/></button>
+                      <button onClick={() => toggleStatus(mhs)} className="p-2 hover:bg-yellow-500/20 text-yellow-400 rounded-lg transition-colors">{mhs.isactive ? <ToggleLeft size={18}/> : <ToggleRight size={18}/>}</button>
+                      <button onClick={() => openDeleteModal(mhs)} className="p-2 hover:bg-red-500/20 text-red-400 rounded-lg transition-colors"><Trash2 size={18}/></button>
+                    </div>
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-800">
-                {loading ? (
-                  <tr>
-                    <td colSpan="6" className="px-6 py-8 text-center text-gray-400">
-                      <div className="flex justify-center">
-                        <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
-                      </div>
-                    </td>
-                  </tr>
-                ) : filteredData.length === 0 ? (
-                  <tr>
-                    <td colSpan="6" className="px-6 py-8 text-center text-gray-400">
-                      {searchTerm ? "Tidak ada hasil pencarian" : "Tidak ada data mahasiswa"}
-                    </td>
-                  </tr>
-                ) : (
-                  filteredData.map((mhs) => (
-                    <tr key={mhs.id} className="hover:bg-gray-800/50 transition-colors">
-                      <td className="px-6 py-4 text-white">{mhs.name}</td>
-                      <td className="px-6 py-4 text-gray-300">{mhs.nim}</td>
-                      <td className="px-6 py-4 text-gray-300">{mhs.jurusan}</td>
-                      <td className="px-6 py-4">
-                        <span className="px-2 py-1 bg-gray-800 rounded-lg text-sm text-white">
-                          {mhs.ipk}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                          mhs.isactive 
-                            ? "bg-green-900/50 text-green-400 border border-green-800" 
-                            : "bg-red-900/50 text-red-400 border border-red-800"
-                        }`}>
-                          {mhs.isactive ? "Aktif" : "Tidak Aktif"}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center space-x-3">
-                          <button
-                            onClick={() => openEditModal(mhs)}
-                            className="p-2 bg-blue-600/20 text-blue-400 rounded-lg hover:bg-blue-600/30 transition-colors"
-                            title="Edit"
-                          >
-                            <Edit size={18} />
-                          </button>
-                          <button
-                            onClick={() => openDeleteModal(mhs)}
-                            className="p-2 bg-red-600/20 text-red-400 rounded-lg hover:bg-red-600/30 transition-colors"
-                            title="Hapus"
-                          >
-                            <Trash2 size={18} />
-                          </button>
-                          <button
-                            onClick={() => toggleStatus(mhs)}
-                            className={`p-2 rounded-lg transition-colors ${
-                              mhs.isactive 
-                                ? "bg-yellow-600/20 text-yellow-400 hover:bg-yellow-600/30" 
-                                : "bg-green-600/20 text-green-400 hover:bg-green-600/30"
-                            }`}
-                            title={mhs.isactive ? "Nonaktifkan" : "Aktifkan"}
-                          >
-                            {mhs.isactive ? <ToggleLeft size={18} /> : <ToggleRight size={18} />}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* Add/Edit Modal */}
-      <Modal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={selectedMahasiswa ? "Edit Mahasiswa" : "Tambah Mahasiswa"}
+      {/* MODAL ADD/EDIT */}
+      <Modal 
+        isOpen={modalOpen} 
+        onClose={() => setModalOpen(false)} 
+        title={selectedMahasiswa ? "Edit Data" : "Tambah Baru"}
       >
-        <div className="space-y-4">
-          <div>
-            <label className="block text-gray-300 mb-2">Nama Lengkap</label>
-            <input
-              name="name"
-              value={form.name}
-              onChange={handleChange}
-              placeholder="Masukkan nama lengkap"
-              className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 transition-colors"
-            />
+        <div className="space-y-4 pt-2">
+          <input name="name" value={form.name} onChange={handleChange} placeholder="Nama Lengkap" className="w-full bg-gray-800 border border-gray-700 p-3 rounded-lg outline-none focus:border-blue-500" />
+          <input name="nim" value={form.nim} onChange={handleChange} placeholder="NIM" className="w-full bg-gray-800 border border-gray-700 p-3 rounded-lg outline-none focus:border-blue-500" />
+          <select name="jurusan" value={form.jurusan} onChange={handleChange} className="w-full bg-gray-800 border border-gray-700 p-3 rounded-lg outline-none focus:border-blue-500">
+             <option value="">Pilih Jurusan</option>
+             <option value="Teknik Informatika">Teknik Informatika</option>
+             <option value="Sistem Informasi">Sistem Informasi</option>
+             <option value="Teknik Komputer">Teknik Komputer</option>
+          </select>
+          <input name="ipk" type="number" step="0.01" value={form.ipk} onChange={handleChange} placeholder="IPK" className="w-full bg-gray-800 border border-gray-700 p-3 rounded-lg outline-none focus:border-blue-500" />
+          <div className="flex items-center gap-2 text-sm text-gray-400">
+            <input type="checkbox" name="isactive" checked={form.isactive} onChange={handleChange} /> Status Aktif
           </div>
-          
-          <div>
-            <label className="block text-gray-300 mb-2">NIM</label>
-            <input
-              name="nim"
-              value={form.nim}
-              onChange={handleChange}
-              placeholder="Masukkan NIM"
-              className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 transition-colors"
-            />
-          </div>
-          
-          <div>
-            <label className="block text-gray-300 mb-2">Jurusan</label>
-            <select
-              name="jurusan"
-              value={form.jurusan}
-              onChange={handleChange}
-              className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-blue-500 transition-colors"
-            >
-              <option value="">Pilih Jurusan</option>
-              <option value="Teknik Informatika">Teknik Informatika</option>
-              <option value="Sistem Informasi">Sistem Informasi</option>
-              <option value="Teknik Komputer">Teknik Komputer</option>
-              <option value="Manajemen Informatika">Manajemen Informatika</option>
-            </select>
-          </div>
-          
-          <div>
-            <label className="block text-gray-300 mb-2">IPK</label>
-            <input
-              name="ipk"
-              type="number"
-              step="0.01"
-              min="0"
-              max="4"
-              value={form.ipk}
-              onChange={handleChange}
-              placeholder="Masukkan IPK"
-              className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-blue-500 transition-colors"
-            />
-          </div>
-          
-          <div className="flex items-center space-x-3">
-            <input
-              type="checkbox"
-              name="isactive"
-              checked={form.isactive}
-              onChange={handleChange}
-              className="w-5 h-5 bg-gray-900 border-gray-700 rounded text-blue-600 focus:ring-blue-500"
-            />
-            <label className="text-gray-300">Aktif</label>
-          </div>
-          
-          <div className="flex justify-end space-x-3 pt-4">
-            <button
-              onClick={() => setModalOpen(false)}
-              className="px-6 py-3 bg-gray-800 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors"
-            >
-              Batal
-            </button>
-            <button
-              onClick={submit}
-              className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-            >
-              {selectedMahasiswa ? "Update" : "Simpan"}
-            </button>
+          <div className="flex justify-end gap-3 pt-4">
+            <button onClick={() => setModalOpen(false)} className="px-4 py-2 text-gray-400 hover:text-white">Batal</button>
+            <button onClick={handleSubmit} className="bg-blue-600 px-6 py-2 rounded-lg font-bold hover:bg-blue-500">Simpan</button>
           </div>
         </div>
       </Modal>
 
-      {/* Delete Confirmation Modal */}
-      <Modal
-        isOpen={deleteModalOpen}
-        onClose={() => setDeleteModalOpen(false)}
-        title="Hapus Mahasiswa"
+      {/* MODAL DELETE */}
+      <Modal 
+        isOpen={deleteModalOpen} 
+        onClose={() => setDeleteModalOpen(false)} 
+        title="Konfirmasi Hapus"
       >
-        <div className="py-4">
-          <p className="text-gray-300">
-            Apakah Anda yakin ingin menghapus mahasiswa{" "}
-            <span className="font-semibold text-white">{selectedMahasiswa?.name}</span>?
-          </p>
-          <p className="text-gray-500 text-sm mt-2">Tindakan ini tidak dapat dibatalkan.</p>
-          
-          <div className="flex justify-end space-x-3 mt-6">
-            <button
-              onClick={() => setDeleteModalOpen(false)}
-              className="px-6 py-3 bg-gray-800 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors"
-            >
-              Batal
-            </button>
-            <button
-              onClick={handleDelete}
-              className="px-6 py-3 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
-            >
-              Hapus
-            </button>
+        <div className="pt-2">
+          <p>Yakin ingin menghapus <span className="text-red-400 font-bold">{selectedMahasiswa?.name}</span>?</p>
+          <div className="flex justify-end gap-3 mt-6">
+            <button onClick={() => setDeleteModalOpen(false)} className="px-4 py-2 text-gray-400">Batal</button>
+            <button onClick={handleDelete} className="bg-red-600 px-6 py-2 rounded-lg font-bold hover:bg-red-500">Hapus Sekarang</button>
           </div>
         </div>
       </Modal>
